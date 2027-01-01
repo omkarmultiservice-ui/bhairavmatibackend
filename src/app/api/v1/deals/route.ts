@@ -11,7 +11,7 @@ export async function GET(req:NextRequest) {
   try {
     const sql=`SELECT d.id,d.deal_code,d.customer_id,d.property_id,d.site_area_id,d.deal_type,d.current_stage_id,d.deal_status,d.assigned_employee_id,d.primary_agent_id,d.agreed_amount,d.opened_at,s.stage_code,s.stage_name,s.stage_order,c.full_name AS customer_name,p.property_title,e.full_name AS employee_name,a.full_name AS agent_name FROM re_deals d LEFT JOIN re_deal_stages s ON s.id=d.current_stage_id LEFT JOIN re_customers c ON c.id=d.customer_id LEFT JOIN re_properties p ON p.id=d.property_id LEFT JOIN re_employees e ON e.id=d.assigned_employee_id LEFT JOIN re_agents a ON a.id=d.primary_agent_id WHERE d.organization_id=? AND d.deleted_at IS NULL ${type?'AND d.deal_type=?':''} ORDER BY d.id DESC LIMIT 200`;
     const [rows]=await pool.execute<RowDataPacket[]>(sql,type?[organizationId,type]:[organizationId]);return reply({data:rows});
-  } catch(error){return fail(error);}
+  } catch(error){console.error('Deal list query failed:',error instanceof Error?error.message:error);return reply({error:'Deal list query failed',diagnostic:error instanceof Error?error.message:'Unknown database error'},500);}
 }
 
 export async function POST(req:NextRequest) {

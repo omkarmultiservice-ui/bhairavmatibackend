@@ -1,2 +1,57 @@
-# BhairavMati Analytics — Real Estate Backend
+# BhairavMati Analytics — Next.js API backend
 
+Next.js 15 App Router, TypeScript, MySQL/TiDB driver and Vercel Node.js runtime.
+
+## Route catalogue
+
+| Operation | Method and route |
+|---|---|
+| addProperty / getProperty | POST, GET /api/v1/properties (GET supports ?id=) |
+| addAgent | POST /api/v1/agents |
+| addEmployee | POST /api/v1/employees |
+| addSiteArea | POST /api/v1/site-areas |
+| allocateAgent | POST /api/v1/allocate-agent |
+| allocateEmployee | POST /api/v1/allocate-employee |
+| createNewDeal | POST /api/v1/deals |
+| getDealStage | GET /api/v1/deals/:id/stage |
+| addAgreementsToDeal | POST /api/v1/deals/:id/agreements |
+| addDocumentsToDeal | POST /api/v1/deals/:id/documents |
+| addNewPurchaseOrder | POST /api/v1/purchase-orders |
+| uploadVendorInvoice | POST /api/v1/vendor-invoices |
+| addToGeneralLedger | POST /api/v1/general-ledger |
+| getTotalCostFordeal | GET /api/v1/deals/:id/total-cost |
+
+GET list endpoints are also available for agents, employees, site areas and deals. Health check: GET /api/v1/health.
+
+## Authentication and organisation scope
+
+Except health, handlers require `Authorization: Bearer <BACKEND_API_TOKEN>` and `x-organization-id: <numeric id>`. Never put BACKEND_API_TOKEN in frontend JavaScript or a NEXT_PUBLIC variable. A trusted frontend server route should validate the end-user session and forward an organisation ID authorised for that user. The shared token is a service credential, not a replacement for end-user RBAC.
+
+## Environment
+
+Set these in Vercel Project Settings → Environment Variables:
+
+- DATABASE_HOST
+- DATABASE_PORT (TiDB Cloud commonly uses 4000)
+- DATABASE_NAME
+- DATABASE_USER
+- DATABASE_PASSWORD
+- DATABASE_SSL=true
+- DATABASE_POOL_MAX=5
+- BACKEND_API_TOKEN
+
+The database user should have only the required permissions. Do not commit secrets.
+
+## Important integration limitations
+
+These handlers are initial API integrations and require the corresponding `re_` schema tables and columns to exist. No SQL migration was run against your live TiDB database as part of this commit.
+
+- The allocation handlers check existing active locks, but the SELECT-then-INSERT pattern is not fully race-proof without a database-enforced uniqueness strategy and retry handling. Add that before concurrent production allocation.
+- Deal creation writes a stage history entry but does not yet provide a controlled stage-transition POST handler. Lock creation/release on NEGOTIATION, ON_HOLD and terminal stages still needs to be implemented as a single audited transactional workflow.
+- Agreement creation stores agreement metadata. Document linking attaches an existing DMS record; it does not upload binary files.
+- Vendor invoice endpoint records invoice metadata; it does not upload invoice files or store them in private object storage.
+- General ledger checks debit/credit balance and writes a posted journal, but idempotency-key uniqueness, posting approval, reversal-only corrections and immutable posted entries must be enforced before production.
+- Total-cost endpoint reports operational cost components separately. Do not double count purchase items and their vendor invoices.
+- The routes currently use a service bearer token and organisation header; production requires end-user authentication, RBAC and record-level permission checks at the trusted frontend/backend boundary.
+
+Run `npm install`, then `npm run typecheck` and `npm run build` in CI/Vercel. Do not connect the public frontend until schema compatibility and security checks pass.

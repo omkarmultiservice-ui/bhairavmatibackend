@@ -14,7 +14,13 @@ export async function POST(req:NextRequest) {
   const [areas]=await conn.execute<RowDataPacket[]>('SELECT id FROM re_site_areas WHERE id=? AND organization_id=? AND deleted_at IS NULL FOR UPDATE',[siteAreaId,organizationId]);
   if(!agents[0]||!areas[0]){await conn.rollback();return reply({error:'Agent or site area not found in this organisation'},404);}
   if(String(agents[0].agent_status).toUpperCase()!=='ACTIVE'){await conn.rollback();return reply({error:'Only active agents can be assigned to a site area'},409);}
-  await conn.execute('INSERT INTO re_agent_area_mapping (organization_id,agent_id,site_area_id,assigned_from,assigned_until,is_active) VALUES (?,?,?,?,?,1) ON DUPLICATE KEY UPDATE assigned_until=VALUES(assigned_until),is_active=1',[organizationId,agentId,siteAreaId,body.assigned_from??null,body.assigned_until??null]);
+  const assignedFrom = body.assigned_from == null ? null : String(body.assigned_from);
+  const assignedUntil = body.assigned_until == null ? null : String(body.assigned_until);
+  const mappingValues: [number, number, number, string | null, string | null] = [organizationId, agentId, siteAreaId, assignedFrom, assignedUntil];
+  await conn.execute<ResultSetHeader>(
+   'INSERT INTO re_agent_area_mapping (organization_id,agent_id,site_area_id,assigned_from,assigned_until,is_active) VALUES (?,?,?,?,?,1) ON DUPLICATE KEY UPDATE assigned_until=VALUES(assigned_until),is_active=1',
+   mappingValues
+  );
   await conn.commit();return reply({message:'Agent assigned to site area',agent_id:agentId,site_area_id:siteAreaId},201);
  } catch(error){await conn.rollback();return fail(error);} finally{conn.release();}
 }

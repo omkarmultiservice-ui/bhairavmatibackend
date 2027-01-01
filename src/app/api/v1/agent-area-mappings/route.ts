@@ -5,7 +5,9 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 export const runtime='nodejs';
 export async function POST(req:NextRequest) {
  const denied=guard(req);if(denied)return denied;const organizationId=org(req);if(!organizationId)return reply({error:'x-organization-id required'},400);
- const body=await readBody(req),agentId=id(body?.agent_id),siteAreaId=id(body?.site_area_id);
+ const body=await readBody(req);
+ if(!body)return reply({error:'JSON object required'},400);
+ const agentId=id(body.agent_id),siteAreaId=id(body.site_area_id);
  if(!agentId||!siteAreaId)return reply({error:'agent_id and site_area_id are required'},400);
  const conn=await pool.getConnection();
  try {

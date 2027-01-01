@@ -14,7 +14,7 @@ function cleanText(value: unknown, max: number): string | null {
 }
 function normaliseMobile(value: string | null): string | null {
   if (!value) return null;
-  const digits = value.replace(/\\D/g, '');
+  const digits = value.replace(/[^0-9]/g, '');
   return digits.length >= 7 && digits.length <= 15 ? digits : null;
 }
 function normaliseEmail(value: string | null): string | null {

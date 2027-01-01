@@ -18,8 +18,8 @@ export async function GET(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
 
 export async function POST(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
   const denied=guard(req);if(denied)return denied;const organizationId=org(req);if(!organizationId)return reply({error:'x-organization-id required'},400);
-  const dealId=id((await ctx.params).id),body=await readBody(req),targetStageId=id(body?.target_stage_id);
-  if(!dealId||!body||!targetStageId)return reply({error:'deal id and target_stage_id are required'},400);
+  const dealId=id((await ctx.params).id),body=await readBody(req),targetStageId=id(body?.target_stage_id),action=String(body?.action||'').toUpperCase();
+  if(!dealId||!body||(!targetStageId&&!['HOLD','RESUME'].includes(action)))return reply({error:'deal id and target_stage_id (or HOLD/RESUME action) are required'},400);
   const reason=typeof body.reason==='string'?body.reason.trim().slice(0,2000):'';
   if(!reason)return reply({error:'A reason is required for every stage transition'},400);
   const changedBy=id(body.changed_by),conn=await pool.getConnection();
@@ -28,9 +28,6 @@ export async function POST(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
     const [rows]=await conn.execute<RowDataPacket[]>('SELECT * FROM re_deals WHERE id=? AND organization_id=? AND deleted_at IS NULL FOR UPDATE',[dealId,organizationId]);
     const deal=rows[0];if(!deal){await conn.rollback();return reply({error:'Deal not found'},404);}
     if(['COMPLETED','LOST','CANCELLED'].includes(String(deal.deal_status).toUpperCase())){await conn.rollback();return reply({error:'Terminal deals cannot be changed'},409);}
-    const [targetRows]=await conn.execute<RowDataPacket[]>('SELECT * FROM re_deal_stages WHERE id=? AND deal_type=? AND is_active=1',[targetStageId,deal.deal_type]);
-    const target=targetRows[0];if(!target){await conn.rollback();return reply({error:'Target stage is not active for this deal type'},400);}
-    const action=String(body.action||'').toUpperCase();
     if(action==='HOLD'||action==='RESUME') {
       if(action==='HOLD'&&String(deal.deal_status).toUpperCase()==='ON_HOLD'){await conn.rollback();return reply({error:'Deal is already on hold'},409);}
       if(action==='RESUME'&&String(deal.deal_status).toUpperCase()!=='ON_HOLD'){await conn.rollback();return reply({error:'Deal is not on hold'},409);}
@@ -39,6 +36,8 @@ export async function POST(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
       await conn.execute('INSERT INTO re_deal_activities (deal_id,activity_type,subject,performed_by,activity_at) VALUES (?,?,?,?,CURRENT_TIMESTAMP)',[dealId,action,`Deal ${action.toLowerCase()}: ${reason}`,changedBy]);
       await conn.commit();return reply({message:`Deal ${action.toLowerCase()} successfully`,deal_id:dealId,deal_status:status});
     }
+    const [targetRows]=await conn.execute<RowDataPacket[]>('SELECT * FROM re_deal_stages WHERE id=? AND deal_type=? AND is_active=1',[targetStageId,deal.deal_type]);
+    const target=targetRows[0];if(!target){await conn.rollback();return reply({error:'Target stage is not active for this deal type'},400);}
     if(Number(target.id)===Number(deal.current_stage_id)){await conn.rollback();return reply({error:'Deal is already in this stage'},409);}
     const [currentRows]=await conn.execute<RowDataPacket[]>('SELECT stage_order FROM re_deal_stages WHERE id=?',[deal.current_stage_id]);
     const currentOrder=Number(currentRows[0]?.stage_order||0),targetOrder=Number(target.stage_order);

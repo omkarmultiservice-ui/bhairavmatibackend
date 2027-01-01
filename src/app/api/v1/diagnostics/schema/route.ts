@@ -19,6 +19,8 @@ const required: Record<string, string[]> = {
   re_employees: ['id', 'organization_id', 'employment_status', 'deleted_at'],
   re_agents: ['id', 'organization_id', 'agent_status', 'verification_status', 'deleted_at'],
   re_deal_resource_active_locks: ['id', 'organization_id', 'lock_status', 'resource_type', 'resource_id'],
+  re_deal_resource_lock_history: ['id', 'resource_type', 'resource_id', 'deal_id', 'action', 'action_at'],
+  re_agent_area_mapping: ['id', 'organization_id', 'agent_id', 'site_area_id', 'is_active'],
 };
 
 export async function GET(req: NextRequest) {

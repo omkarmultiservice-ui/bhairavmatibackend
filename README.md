@@ -6,7 +6,7 @@ Next.js 15 App Router, TypeScript, MySQL/TiDB driver and Vercel Node.js runtime.
 
 | Operation | Method and route |
 |---|---|
-| addProperty / getProperty | POST, GET /api/v1/properties (GET supports ?id=) |
+| addProperty / getProperty | POST, GET /api/v1/properties (GET supports ?id=) |\n| approveProperty / rejectProperty | POST /api/v1/properties/:id/approval |
 | addAgent | POST /api/v1/agents |
 | addEmployee | POST /api/v1/employees |
 | addSiteArea | POST /api/v1/site-areas |
@@ -38,11 +38,11 @@ Set these in Vercel Project Settings → Environment Variables:
 - DATABASE_PASSWORD
 - DATABASE_SSL=true
 - DATABASE_POOL_MAX=5
-- BACKEND_API_TOKEN
+- BACKEND_API_TOKEN\n- PROPERTY_APPROVER_AGENT_ID=1 (Ravi's configured agent record)\n- PROPERTY_APPROVER_AGENT_TOKEN (a separate long random secret, known only to Ravi and the trusted server-side caller)
 
 The database user should have only the required permissions. Do not commit secrets.
 
-## Important integration limitations
+## Property approval enforcement\n\n`POST /api/v1/properties/:id/approval` accepts `{ "decision": "APPROVED" | "REJECTED", "remarks": "optional" }` and requires `x-property-approver-token` matching `PROPERTY_APPROVER_AGENT_TOKEN`. The backend does not accept an agent ID or organisation ID from the request as proof of identity. It loads the configured agent ID from the server environment, verifies that agent is ACTIVE and is the active approver in `re_property_approval_config`, derives the organisation from that agent's database row, locks the property row, and permits decisions only while `approval_status` is `PENDING`. Each decision is recorded in `re_property_approval_history`. Run `database/migrations/20270101_property_approval_history.sql` in TiDB before using the endpoint.\n\nThe separate approver token must be set in the backend Vercel project and must not be exposed in browser code. The current frontend's temporary Admin access-code session is not Ravi-specific authentication; do not proxy this endpoint from the browser until a trusted server-side Ravi session has been implemented.\n\n## Important integration limitations
 
 These handlers are initial API integrations and require the corresponding `re_` schema tables and columns to exist. No SQL migration was run against your live TiDB database as part of this commit.
 

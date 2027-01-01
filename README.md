@@ -70,3 +70,17 @@ Run `database/migrations/20270101_sale_rental_deal_workflow.sql` in TiDB before 
 - The active-lock table has one row per organisation/resource; lock history records allocations and releases.
 
 The migration must be executed and the live schema diagnostic checked before end-to-end tests. The existing temporary Admin session and service-token proxy are not a substitute for production-grade per-user RBAC and actor attribution. Do not treat the current workflow as production-secure until those controls are implemented and tested.
+
+
+## Centralised Lead Intake Engine
+
+Run `database/migrations/20270101_central_lead_intake.sql` in the target TiDB database before enabling the API.
+
+- `POST /api/v1/leads` accepts leads from website, property portals, WhatsApp, calls, walk-ins, referrals, social lead forms, CSV imports, API partners and AI voice agents.
+- `GET /api/v1/leads` lists organisation-scoped leads; optional filters: `status` and `requirement_type=SALE|RENTAL|GENERAL`.
+- Lead identity validation requires a lead name OR a valid 7–15 digit mobile number.
+- Exact normalised mobile/email matches reuse one lead record and append a source record. If mobile and email point to different leads, the API returns HTTP 409 for manual review rather than merging people.
+- A repeated `source_code + external_reference` is idempotently rejected as a duplicate intake.
+- Each lead may retain multiple acquisition-source records in `re_lead_sources`.
+- Lead intake does not automatically create a deal. Deal conversion remains a separate operation requiring a valid property, employee, agent and first workflow stage; prerequisite-instance generation must be integrated before conversion is considered complete.
+- All endpoints require the existing backend bearer token and `x-organization-id`. The organisation ID must be authorised by the trusted caller.

@@ -1,0 +1,1 @@
+import {pool} from '@/lib/db';import {reply} from '@/lib/api';export const runtime='nodejs';export const dynamic='force-dynamic';export async function GET(){try{await pool.query('SELECT 1');return reply({status:'ok',database:'connected',service:'BhairavMati Analytics'});}catch{return reply({status:'unavailable',database:'unavailable'},503);}}

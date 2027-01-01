@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
   const emailNormalized = normaliseEmail(email);
   if (!leadName && !mobileNormalized) return reply({ error: 'Provide at least a lead_name or a valid mobile number' }, 400);
   if (mobile && !mobileNormalized) return reply({ error: 'mobile must contain 7 to 15 digits' }, 400);
-  if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return reply({ error: 'email is invalid' }, 400);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply({ error: 'email is invalid' }, 400);
 
   const sourceCode = String(body.source_code || 'OTHER').trim().toUpperCase();
   if (!SOURCES.has(sourceCode)) return reply({ error: 'Unsupported source_code' }, 400);

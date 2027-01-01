@@ -45,6 +45,11 @@ export async function POST(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
     const terminal=['COMPLETED','LOST','CANCELLED'].includes(String(target.stage_code).toUpperCase());
     if(!terminal&&targetOrder!==currentOrder+10){await conn.rollback();return reply({error:'Stages must be completed in sequence; choose the next stage'},409);}
     if(String(target.stage_code).toUpperCase()==='NEGOTIATION') {
+      const [areaEligibility]=await conn.execute<RowDataPacket[]>('SELECT id FROM re_agent_area_mapping WHERE organization_id=? AND agent_id=? AND site_area_id=? AND is_active=1 AND (assigned_until IS NULL OR assigned_until>=CURRENT_DATE()) LIMIT 1',[organizationId,deal.primary_agent_id,deal.site_area_id]);
+      if(!areaEligibility[0]){await conn.rollback();return reply({error:'Primary agent is not assigned to this property site area'},409);}
+      const [activeEmployee]=await conn.execute<RowDataPacket[]>('SELECT id FROM re_employees WHERE id=? AND organization_id=? AND employment_status=\'ACTIVE\' AND deleted_at IS NULL',[deal.assigned_employee_id,organizationId]);
+      const [activeAgent]=await conn.execute<RowDataPacket[]>('SELECT id FROM re_agents WHERE id=? AND organization_id=? AND agent_status=\'ACTIVE\' AND verification_status=\'VERIFIED\' AND deleted_at IS NULL',[deal.primary_agent_id,organizationId]);
+      if(!activeEmployee[0]||!activeAgent[0]){await conn.rollback();return reply({error:'Assigned employee or agent is no longer eligible'},409);}
       for(const resource of [{type:'EMPLOYEE',resourceId:Number(deal.assigned_employee_id)},{type:'AGENT',resourceId:Number(deal.primary_agent_id)}]) {
         await conn.execute('INSERT IGNORE INTO re_deal_resource_active_locks (organization_id,resource_type,resource_id,deal_id,lock_status,locked_at) VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)',[organizationId,resource.type,resource.resourceId,dealId,'ACTIVE']);
         const [locks]=await conn.execute<RowDataPacket[]>('SELECT id,deal_id,lock_status FROM re_deal_resource_active_locks WHERE organization_id=? AND resource_type=? AND resource_id=? FOR UPDATE',[organizationId,resource.type,resource.resourceId]);

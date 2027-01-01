@@ -55,3 +55,18 @@ These handlers are initial API integrations and require the corresponding `re_` 
 - The routes currently use a service bearer token and organisation header; production requires end-user authentication, RBAC and record-level permission checks at the trusted frontend/backend boundary.
 
 Run `npm install`, then `npm run typecheck` and `npm run build` in CI/Vercel. Do not connect the public frontend until schema compatibility and security checks pass.
+
+
+## Sale and Rental deal workflow
+
+Run `database/migrations/20270101_sale_rental_deal_workflow.sql` in TiDB before enabling the Deal pages. It creates the customer and employee tables (if absent), separate SALE/RENTAL stage catalogues, deal records, stage history, activities, resource locks and lock history, plus agent-to-site-area eligibility mapping. It seeds the initial stage sequences idempotently.
+
+- `GET/POST /api/v1/customers`: list and create customers.
+- `GET /api/v1/deal-stages?deal_type=SALE|RENTAL`: active stage catalogue.
+- `GET/POST /api/v1/deals`: list and create tenant-scoped deals.
+- `GET/POST /api/v1/deals/:id/stage`: read workflow history or perform a reason-required stage transition.
+- New deals must start at the first active stage and require an approved property of matching listing type, active employee, and active verified agent.
+- Stage progression is sequential. Entering NEGOTIATION acquires employee and agent locks in a transaction after checking active status and agent site-area eligibility. COMPLETED, LOST and CANCELLED release those locks. ON_HOLD is not a terminal outcome and must not release locks.
+- The active-lock table has one row per organisation/resource; lock history records allocations and releases.
+
+The migration must be executed and the live schema diagnostic checked before end-to-end tests. The existing temporary Admin session and service-token proxy are not a substitute for production-grade per-user RBAC and actor attribution. Do not treat the current workflow as production-secure until those controls are implemented and tested.

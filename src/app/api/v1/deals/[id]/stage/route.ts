@@ -28,6 +28,7 @@ export async function POST(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
     const [rows]=await conn.execute<RowDataPacket[]>('SELECT * FROM re_deals WHERE id=? AND organization_id=? AND deleted_at IS NULL FOR UPDATE',[dealId,organizationId]);
     const deal=rows[0];if(!deal){await conn.rollback();return reply({error:'Deal not found'},404);}
     if(['COMPLETED','LOST','CANCELLED'].includes(String(deal.deal_status).toUpperCase())){await conn.rollback();return reply({error:'Terminal deals cannot be changed'},409);}
+    if(String(deal.deal_status).toUpperCase()==='ON_HOLD'&&action!=='RESUME'){await conn.rollback();return reply({error:'Resume the deal before changing its stage'},409);}
     if(action==='HOLD'||action==='RESUME') {
       if(action==='HOLD'&&String(deal.deal_status).toUpperCase()==='ON_HOLD'){await conn.rollback();return reply({error:'Deal is already on hold'},409);}
       if(action==='RESUME'&&String(deal.deal_status).toUpperCase()!=='ON_HOLD'){await conn.rollback();return reply({error:'Deal is not on hold'},409);}

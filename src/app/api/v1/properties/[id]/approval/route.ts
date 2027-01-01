@@ -1,29 +1,24 @@
 import { NextRequest } from 'next/server';
-import { timingSafeEqual } from 'node:crypto';
 import { pool } from '@/lib/db';
-import { fail, readBody, reply } from '@/lib/api';
+import { fail, guard, org, readBody, reply } from '@/lib/api';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 
 export const runtime = 'nodejs';
-
-function validSecret(received: string | null, expected: string) {
-  if (!received) return false;
-  const a = Buffer.from(received);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const expectedToken = process.env.PROPERTY_APPROVER_AGENT_TOKEN;
+  // The trusted frontend proxy authenticates the existing Admin session and
+  // forwards the backend service token. Keep the separate approver token out
+  // of the workflow so the owner does not need to manage a second secret.
+  const denied = guard(req);
+  if (denied) return denied;
+  const requestOrganizationId = org(req);
+  if (!requestOrganizationId) return reply({ error: 'x-organization-id required' }, 400);
   const configuredAgentId = Number(process.env.PROPERTY_APPROVER_AGENT_ID || 0);
-  if (!expectedToken || !Number.isSafeInteger(configuredAgentId) || configuredAgentId < 1) {
-    return reply({ error: 'Property approver authentication is not configured' }, 503);
-  }
-  if (!validSecret(req.headers.get('x-property-approver-token'), expectedToken)) {
-    return reply({ error: 'Only the configured property approver may approve properties' }, 403);
+  if (!Number.isSafeInteger(configuredAgentId) || configuredAgentId < 1) {
+    return reply({ error: 'Property approver agent is not configured' }, 503);
   }
 
   const { id: rawId } = await context.params;
@@ -57,6 +52,10 @@ export async function POST(
       return reply({ error: 'This agent is not an active configured property approver' }, 403);
     }
     const organizationId = Number(approvers[0].organization_id);
+    if (organizationId !== requestOrganizationId) {
+      await conn.rollback();
+      return reply({ error: 'Approver is not configured for this organization' }, 403);
+    }
 
     const [properties] = await conn.execute<RowDataPacket[]>(
       'SELECT id, approval_status FROM re_properties WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE',

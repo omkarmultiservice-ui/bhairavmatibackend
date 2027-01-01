@@ -43,7 +43,7 @@ export async function POST(
          ON c.organization_id = a.organization_id
         AND c.approver_agent_id = a.id
         AND c.is_active = 1
-       WHERE a.id = ? AND a.agent_status = 'ACTIVE'
+       WHERE a.id = ? AND UPPER(TRIM(a.agent_status)) = 'ACTIVE'
        LIMIT 1 FOR UPDATE`,
       [configuredAgentId]
     );

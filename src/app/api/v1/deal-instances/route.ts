@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
          AND d.deleted_at IS NULL
          ${filters}
        ORDER BY d.id DESC
-       LIMIT ? OFFSET ?`,
+       LIMIT ${limit} OFFSET ${offset}`,
       values
     );
 

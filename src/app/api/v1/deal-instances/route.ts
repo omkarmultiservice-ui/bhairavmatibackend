@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
     return reply({ success: false, error: 'offset must be a non-negative integer' }, 400);
   }
   if (dealIdParam !== null &&
-      (!/^\\d+$/.test(dealIdParam) || !Number.isSafeInteger(Number(dealIdParam)) || Number(dealIdParam) < 1)) {
+      (!/^\d+$/.test(dealIdParam) || !Number.isSafeInteger(Number(dealIdParam)) || Number(dealIdParam) < 1)) {
     return reply({ success: false, error: 'deal_id must be a positive integer' }, 400);
   }
 

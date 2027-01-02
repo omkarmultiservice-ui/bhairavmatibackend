@@ -5,13 +5,82 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 export const runtime = 'nodejs';
 
 export async function GET(req:NextRequest) {
-  const denied=guard(req);if(denied)return denied;const organizationId=org(req);if(!organizationId)return reply({error:'x-organization-id required'},400);
-  const type=String(req.nextUrl.searchParams.get('deal_type')||'').toUpperCase();
-  if(type&&!['SALE','RENTAL'].includes(type))return reply({error:'deal_type must be SALE or RENTAL'},400);
+  const denied = guard(req);
+  if (denied) return denied;
+
+  const organizationId = org(req);
+  if (!organizationId) return reply({ error: 'x-organization-id required' }, 400);
+
+  const params = req.nextUrl.searchParams;
+  const type = String(params.get('deal_type') || '').toUpperCase();
+  if (type && !['SALE', 'RENTAL'].includes(type)) {
+    return reply({ error: 'deal_type must be SALE or RENTAL' }, 400);
+  }
+
+  const rawLimit = Number(params.get('limit') || 100);
+  const rawOffset = Number(params.get('offset') || 0);
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 200) {
+    return reply({ error: 'limit must be an integer between 1 and 200' }, 400);
+  }
+  if (!Number.isInteger(rawOffset) || rawOffset < 0) {
+    return reply({ error: 'offset must be a non-negative integer' }, 400);
+  }
+
   try {
-    const sql=`SELECT d.id,d.deal_code,d.customer_id,d.property_id,d.site_area_id,d.deal_type,d.current_stage_id,d.deal_status,d.assigned_employee_id,d.primary_agent_id,d.agreed_amount,d.opened_at,s.stage_code,s.stage_name,s.stage_order,c.full_name AS customer_name,p.property_title,sa.area_name AS site_area_name,e.full_name AS employee_name,a.full_name AS agent_name FROM re_deals d LEFT JOIN re_deal_stages s ON s.id=d.current_stage_id LEFT JOIN re_customers c ON c.id=d.customer_id LEFT JOIN re_properties p ON p.id=d.property_id LEFT JOIN re_site_areas sa ON sa.id=d.site_area_id AND sa.organization_id=d.organization_id LEFT JOIN re_employees e ON e.id=d.assigned_employee_id LEFT JOIN re_agents a ON a.id=d.primary_agent_id WHERE d.organization_id=? AND d.deleted_at IS NULL ${type?'AND d.deal_type=?':''} ORDER BY d.id DESC LIMIT 200`;
-    const [rows]=await pool.execute<RowDataPacket[]>(sql,type?[organizationId,type]:[organizationId]);return reply({data:rows});
-  } catch(error){console.error('Deal list query failed:',error instanceof Error?error.message:error);return reply({error:'Deal list query failed',diagnostic:error instanceof Error?error.message:'Unknown database error'},500);}
+    const where = `d.organization_id = ? AND d.deleted_at IS NULL ${type ? 'AND d.deal_type = ?' : ''}`;
+    const values = type ? [organizationId, type] : [organizationId];
+
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      `SELECT
+         d.id, d.deal_code, d.customer_id, d.property_id, d.site_area_id,
+         d.deal_type, d.current_stage_id, d.deal_status,
+         d.assigned_employee_id, d.primary_agent_id, d.agreed_amount,
+         d.opened_at, d.created_at, d.updated_at,
+         s.stage_code, s.stage_name, s.stage_order,
+         c.full_name AS customer_name,
+         p.property_code, p.property_title,
+         sa.area_name AS site_area_name,
+         e.full_name AS employee_name,
+         a.full_name AS agent_name
+       FROM re_deals d
+       LEFT JOIN re_deal_stages s
+         ON s.id = d.current_stage_id AND s.deal_type = d.deal_type
+       LEFT JOIN re_customers c
+         ON c.id = d.customer_id AND c.organization_id = d.organization_id
+       LEFT JOIN re_properties p
+         ON p.id = d.property_id AND p.organization_id = d.organization_id
+       LEFT JOIN re_site_areas sa
+         ON sa.id = d.site_area_id AND sa.organization_id = d.organization_id
+       LEFT JOIN re_employees e
+         ON e.id = d.assigned_employee_id AND e.organization_id = d.organization_id
+       LEFT JOIN re_agents a
+         ON a.id = d.primary_agent_id AND a.organization_id = d.organization_id
+       WHERE ${where}
+       ORDER BY d.id DESC
+       LIMIT ? OFFSET ?`,
+      [...values, rawLimit, rawOffset]
+    );
+
+    const [countRows] = await pool.execute<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total FROM re_deals d WHERE ${where}`,
+      values
+    );
+
+    return reply({
+      data: rows,
+      pagination: {
+        limit: rawLimit,
+        offset: rawOffset,
+        total: Number(countRows[0]?.total || 0),
+        returned: rows.length,
+        has_more: rawOffset + rows.length < Number(countRows[0]?.total || 0),
+      },
+      filters: { deal_type: type || null },
+    });
+  } catch (error) {
+    console.error('Deal list query failed:', error instanceof Error ? error.message : 'unknown');
+    return fail(error);
+  }
 }
 
 export async function POST(req:NextRequest) {

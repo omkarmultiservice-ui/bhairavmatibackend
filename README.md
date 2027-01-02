@@ -14,6 +14,7 @@ Next.js 15 App Router, TypeScript, MySQL/TiDB driver and Vercel Node.js runtime.
 | allocateEmployee | POST /api/v1/allocate-employee |
 | createNewDeal | POST /api/v1/deals |
 | getDealStage | GET /api/v1/deals/:id/stage |
+| getDealInstancesReport | GET /api/v1/deal-instances (supports ?deal_id=, ?limit=, ?offset=) |
 | addAgreementsToDeal | POST /api/v1/deals/:id/agreements |
 | addDocumentsToDeal | POST /api/v1/deals/:id/documents |
 | addNewPurchaseOrder | POST /api/v1/purchase-orders |

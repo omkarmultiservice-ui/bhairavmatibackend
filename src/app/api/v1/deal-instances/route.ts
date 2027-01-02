@@ -59,6 +59,7 @@ export async function GET(req: NextRequest) {
       `SELECT
          d.id AS deal_id,
          d.deal_code,
+         d.operation_name,
          d.property_id,
          d.primary_agent_id AS agent_id,
          d.current_stage_id,
@@ -140,6 +141,7 @@ export async function GET(req: NextRequest) {
 
       return {
         deal_code: deal.deal_code ?? null,
+        operation_name: deal.operation_name ?? null,
         deal_instance_code: null,
         agent_id: deal.agent_id === null ? null : Number(deal.agent_id),
         property_id: Number(deal.property_id),

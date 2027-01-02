@@ -75,6 +75,7 @@ export async function GET(req: NextRequest) {
          d.operation_name,
          d.property_id,
          d.primary_agent_id,
+         d.assigned_employee_id,
          d.current_stage_id,
          d.opened_at,
          p.property_title AS property_name,
@@ -99,6 +100,21 @@ export async function GET(req: NextRequest) {
     );
 
     const dealIds = deals.map((deal) => Number(deal.deal_id));
+    const employeeIds = [...new Set(deals
+      .map((deal) => Number(deal.assigned_employee_id))
+      .filter((id) => Number.isSafeInteger(id) && id > 0))];
+    const employeesById = new Map<number, RowDataPacket>();
+    if (employeeIds.length > 0) {
+      const placeholders = employeeIds.map(() => '?').join(', ');
+      const [employees] = await pool.execute<RowDataPacket[]>(
+        `SELECT id, employee_code, full_name, designation, phone, email, employment_status
+         FROM re_employees
+         WHERE id IN (${placeholders}) AND organization_id = ? AND deleted_at IS NULL`,
+        [...employeeIds, organizationId]
+      );
+      for (const employee of employees) employeesById.set(Number(employee.id), employee);
+    }
+
     const historyByDeal = new Map<number, RowDataPacket[]>();
     if (dealIds.length > 0) {
       const placeholders = dealIds.map(() => '?').join(', ');
@@ -203,6 +219,8 @@ export async function GET(req: NextRequest) {
       const currentStartedAt = currentEntry?.stage_entered_at ?? currentEntry?.changed_at ?? deal.opened_at;
       const primaryAgentId = deal.primary_agent_id === null ? null : Number(deal.primary_agent_id);
       const primaryAgent = primaryAgentId === null ? null : agentsById.get(primaryAgentId) ?? null;
+      const assignedEmployeeId = deal.assigned_employee_id === null ? null : Number(deal.assigned_employee_id);
+      const assignedEmployee = assignedEmployeeId === null ? null : employeesById.get(assignedEmployeeId) ?? null;
 
       return {
         deal_id: dealId,
@@ -215,6 +233,8 @@ export async function GET(req: NextRequest) {
         deal_instance_code: deal.deal_code ?? null,
         agent_id: primaryAgentId,
         agent: primaryAgent,
+        assigned_employee_id: assignedEmployeeId,
+        assigned_employee: assignedEmployee,
         property_id: deal.property_id === null ? null : Number(deal.property_id),
         property_name: deal.property_name ?? null,
         past_stages: pastStages,

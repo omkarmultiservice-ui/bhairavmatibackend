@@ -99,3 +99,25 @@ curl -H "Authorization: Bearer $BACKEND_API_TOKEN" \
 ```
 
 Deployment verification still required: configure the environment variables in the hosting project, deploy the commit, run the authenticated health/schema diagnostics, verify the live database contains the expected tables, and test the feed against the intended organisation. A Git commit alone does not deploy the API or prove live database connectivity.
+
+
+## Branch login gateway (testing)
+
+This branch adds a server-side login gateway. Every route under `/api/v1/` requires a valid signed session cookie except the login and logout endpoints. The health endpoint is protected too. Browser navigation to an API URL redirects to `/login`; API clients receive HTTP 401 JSON. The backend root redirects unauthenticated visitors to the login page and displays a signed-in landing page after login.
+
+Login uses the existing `users` table and verifies password hashes with Argon2id. It does not create users or change the database schema. The session cookie is HttpOnly, SameSite=Lax and Secure in production.
+
+Required Vercel environment variables (set on a preview deployment for this branch before testing):
+- `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_SSL`
+- `AUTH_SESSION_SECRET`: a cryptographically random secret of at least 32 bytes. Keep it server-only; never use a `NEXT_PUBLIC_` name.
+
+The login form accepts the existing user's phone number or email and password. Do not put credentials in source control. Configure the branch as a Vercel Preview deployment and test there first. No production deployment, live database mutation, or migration is part of this branch work.
+
+Testing checklist:
+1. Without a session, open `/` and confirm it displays `/login`.
+2. Request `/api/v1/data` and `/api/v1/health` with Postman and no cookie; both must return HTTP 401 JSON.
+3. Sign in using an active existing user whose `password_hash` is Argon2id.
+4. With the session cookie, confirm protected API routes respond normally.
+5. Sign out and confirm the cookie no longer grants access.
+
+This gateway is authentication, not complete role-based or record-level authorisation. Add RBAC and rate limiting before production use.

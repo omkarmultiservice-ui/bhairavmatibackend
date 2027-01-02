@@ -63,9 +63,7 @@ export async function GET(req: NextRequest) {
       organizationId,
       ...(dealTypeParam ? [dealTypeParam] : []),
       ...(statusParam ? [statusParam] : []),
-      ...(dealIdParam !== null ? [Number(dealIdParam)] : []),
-      limit,
-      offset
+      ...(dealIdParam !== null ? [Number(dealIdParam)] : [])
     ];
 
     const [deals] = await pool.execute<RowDataPacket[]>(

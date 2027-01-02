@@ -241,6 +241,6 @@ export async function GET(req: NextRequest) {
     });
   } catch (error) {
     console.error('Public deal instances request failed:', error instanceof Error ? error.message : 'unknown');
-    return fail(error);
+    return reply({ success: false, error: 'Deal instances query failed', detail: error instanceof Error ? error.message : String(error) }, 500);
   }
 }

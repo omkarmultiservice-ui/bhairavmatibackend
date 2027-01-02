@@ -36,30 +36,30 @@ export async function GET(req: NextRequest) {
 
     const [humanAgents] = schema.re_agents
       ? await pool.execute<RowDataPacket[]>(
-          'SELECT * FROM re_agents WHERE organization_id = ? ORDER BY id', [organizationId]
+          'SELECT id, organization_id, agent_code, full_name, agency_name, agent_type, specialization, agent_status, verification_status, assigned_employee_id FROM re_agents WHERE organization_id = ? ORDER BY id', [organizationId]
         )
       : [[] as RowDataPacket[]];
     const [employees] = schema.re_employees
       ? await pool.execute<RowDataPacket[]>(
-          'SELECT * FROM re_employees WHERE organization_id = ? ORDER BY id', [organizationId]
+          'SELECT id, organization_id, employee_code, full_name, designation, employment_status FROM re_employees WHERE organization_id = ? ORDER BY id', [organizationId]
         )
       : [[] as RowDataPacket[]];
 
     const [aiAgents] = schema.re_ai_agents
       ? await pool.execute<RowDataPacket[]>(
-          'SELECT * FROM re_ai_agents ORDER BY id'
+          'SELECT id, agent_code, agent_name, agent_level, reports_to_role, agent_type, responsibility, assigned_deal_id, status FROM re_ai_agents ORDER BY id'
         )
       : [[] as RowDataPacket[]];
 
     const [stageHistory] = schema.re_deal_stage_history && has('re_deal_stage_history', 'deal_id')
       ? await pool.execute<RowDataPacket[]>(
-          'SELECT * FROM re_deal_stage_history WHERE deal_id = ? ORDER BY id', [dealId]
+          'SELECT id, deal_id, from_stage_id, to_stage_id, responsible_agent_id, stage_entered_at, stage_exited_at, stage_completion_status, changed_at, change_reason FROM re_deal_stage_history WHERE deal_id = ? ORDER BY id', [dealId]
         )
       : [[] as RowDataPacket[]];
 
     const [dealAgentLinks] = schema.re_deal_agents && has('re_deal_agents', 'deal_id')
       ? await pool.execute<RowDataPacket[]>(
-          'SELECT * FROM re_deal_agents WHERE deal_id = ? ORDER BY id', [dealId]
+          'SELECT id, deal_id, agent_id, role, assigned_at FROM re_deal_agents WHERE deal_id = ? ORDER BY id', [dealId]
         )
       : [[] as RowDataPacket[]];
 

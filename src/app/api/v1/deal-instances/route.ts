@@ -20,16 +20,15 @@ function daysBetween(start: unknown, end: unknown): number | null {
 }
 
 /**
- * Phase 1 public, read-only endpoint.
- * Temporary development mode: public data is restricted to organisation 1.
+ * Read-only deal instance endpoint. Authentication is temporarily disabled
+ * and all records are scoped to the default organisation (1).
  */
 export async function GET(req: NextRequest) {
-  // Temporary development mode: public endpoint defaults to organisation 1.
   const organizationId = 1;
-
   const params = req.nextUrl.searchParams;
   const dealTypeParam = String(params.get('deal_type') || '').trim().toUpperCase();
   const statusParam = String(params.get('status') || '').trim().toUpperCase();
+
   if (dealTypeParam && !['SALE', 'RENTAL'].includes(dealTypeParam)) {
     return reply({ success: false, error: 'deal_type must be SALE or RENTAL' }, 400);
   }
@@ -50,7 +49,7 @@ export async function GET(req: NextRequest) {
     return reply({ success: false, error: 'offset must be a non-negative integer' }, 400);
   }
   if (dealIdParam !== null &&
-      (!/^\d+$/.test(dealIdParam) || !Number.isSafeInteger(Number(dealIdParam)) || Number(dealIdParam) < 1)) {
+      (!/^\\d+$/.test(dealIdParam) || !Number.isSafeInteger(Number(dealIdParam)) || Number(dealIdParam) < 1)) {
     return reply({ success: false, error: 'deal_id must be a positive integer' }, 400);
   }
 
@@ -73,9 +72,11 @@ export async function GET(req: NextRequest) {
       `SELECT
          d.id AS deal_id,
          d.deal_code,
+         d.deal_type,
+         d.deal_status,
          d.operation_name,
          d.property_id,
-         d.primary_agent_id AS agent_id,
+         d.primary_agent_id,
          d.current_stage_id,
          d.opened_at,
          p.property_title AS property_name,
@@ -83,7 +84,7 @@ export async function GET(req: NextRequest) {
        FROM re_deals d
        LEFT JOIN re_properties p
          ON p.id = d.property_id
-        AND p.organization_id = d.organization_id
+        AND (p.organization_id = d.organization_id OR p.organization_id IS NULL)
         AND p.deleted_at IS NULL
        LEFT JOIN re_deal_stages sale_stage
          ON d.deal_type = 'SALE'
@@ -100,13 +101,39 @@ export async function GET(req: NextRequest) {
     );
 
     const dealIds = deals.map((deal) => Number(deal.deal_id));
-    const historyByDeal = new Map<number, RowDataPacket[]>();
+    const agentIds = [...new Set(deals
+      .map((deal) => Number(deal.primary_agent_id))
+      .filter((id) => Number.isSafeInteger(id) && id > 0))];
 
+    const agentsById = new Map<number, RowDataPacket>();
+    if (agentIds.length > 0) {
+      const placeholders = agentIds.map(() => '?').join(', ');
+      const [agents] = await pool.execute<RowDataPacket[]>(
+        `SELECT * FROM re_agents WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+        agentIds
+      );
+      for (const agent of agents) agentsById.set(Number(agent.id), agent);
+    }
+
+    const historyByDeal = new Map<number, RowDataPacket[]>();
     if (dealIds.length > 0) {
       const placeholders = dealIds.map(() => '?').join(', ');
       const [historyRows] = await pool.execute<RowDataPacket[]>(
-        `SELECT h.id, h.deal_id, h.to_stage_id, h.changed_at,
-                COALESCE(sale_stage.stage_name, rental_stage.stage_name) AS stage_name
+        `SELECT
+           h.id,
+           h.deal_id,
+           h.from_stage_id,
+           h.to_stage_id,
+           h.changed_by,
+           h.change_reason,
+           h.changed_at,
+           h.stage_entered_at,
+           h.stage_exited_at,
+           h.calendar_days_spent,
+           h.working_days_spent,
+           h.responsible_agent_id,
+           h.stage_completion_status,
+           COALESCE(sale_stage.stage_name, rental_stage.stage_name) AS stage_name
          FROM re_deal_stage_history h
          INNER JOIN re_deals d
            ON d.id = h.deal_id
@@ -119,7 +146,7 @@ export async function GET(req: NextRequest) {
            ON d.deal_type = 'RENTAL'
           AND rental_stage.id = h.to_stage_id
          WHERE h.deal_id IN (${placeholders})
-         ORDER BY h.deal_id ASC, h.changed_at ASC, h.id ASC`,
+         ORDER BY h.deal_id ASC, COALESCE(h.stage_entered_at, h.changed_at) ASC, h.id ASC`,
         [organizationId, ...dealIds]
       );
 
@@ -150,27 +177,46 @@ export async function GET(req: NextRequest) {
         const index = history.indexOf(entry);
         const nextEntry = history[index + 1];
         return {
+          history_id: Number(entry.id),
+          stage_id: entry.to_stage_id === null ? null : Number(entry.to_stage_id),
           stage_name: entry.stage_name ?? null,
-          started_at: toIso(entry.changed_at),
-          completion_date: toIso(nextEntry?.changed_at),
-          days_worked_on_stage: nextEntry ? daysBetween(entry.changed_at, nextEntry.changed_at) : null
+          status: entry.stage_completion_status ?? null,
+          started_at: toIso(entry.stage_entered_at ?? entry.changed_at),
+          completed_at: toIso(entry.stage_exited_at ?? nextEntry?.stage_entered_at ?? nextEntry?.changed_at),
+          calendar_days_spent: entry.calendar_days_spent === null ? daysBetween(entry.stage_entered_at ?? entry.changed_at, entry.stage_exited_at ?? nextEntry?.changed_at) : Number(entry.calendar_days_spent),
+          working_days_spent: entry.working_days_spent === null ? null : Number(entry.working_days_spent),
+          responsible_agent_id: entry.responsible_agent_id === null ? null : Number(entry.responsible_agent_id),
+          changed_by: entry.changed_by ?? null,
+          change_reason: entry.change_reason ?? null
         };
       });
 
       const currentEntry = currentIndex >= 0 ? history[currentIndex] : null;
-      const currentStartedAt = currentEntry?.changed_at ?? deal.opened_at;
+      const currentStartedAt = currentEntry?.stage_entered_at ?? currentEntry?.changed_at ?? deal.opened_at;
+      const primaryAgentId = deal.primary_agent_id === null ? null : Number(deal.primary_agent_id);
+      const primaryAgent = primaryAgentId === null ? null : agentsById.get(primaryAgentId) ?? null;
 
       return {
+        deal_id: dealId,
         deal_code: deal.deal_code ?? null,
+        deal_type: deal.deal_type ?? null,
+        deal_status: deal.deal_status ?? null,
         operation_name: deal.operation_name ?? null,
         deal_instance_code: null,
-        agent_id: deal.agent_id === null ? null : Number(deal.agent_id),
-        property_id: Number(deal.property_id),
+        agent_id: primaryAgentId,
+        agent: primaryAgent,
+        property_id: deal.property_id === null ? null : Number(deal.property_id),
         property_name: deal.property_name ?? null,
         past_stages: pastStages,
         current_in_progress_stage: {
+          stage_id: deal.current_stage_id === null ? null : Number(deal.current_stage_id),
           stage_name: deal.current_stage_name ?? null,
+          status: currentEntry?.stage_completion_status ?? (currentEntry ? null : null),
           started_at: toIso(currentStartedAt),
+          stage_exited_at: toIso(currentEntry?.stage_exited_at),
+          calendar_days_spent: currentEntry?.calendar_days_spent === null || currentEntry?.calendar_days_spent === undefined ? null : Number(currentEntry.calendar_days_spent),
+          working_days_spent: currentEntry?.working_days_spent === null || currentEntry?.working_days_spent === undefined ? null : Number(currentEntry.working_days_spent),
+          responsible_agent_id: currentEntry?.responsible_agent_id === null || currentEntry?.responsible_agent_id === undefined ? null : Number(currentEntry.responsible_agent_id),
           days_ongoing: daysBetween(currentStartedAt, new Date())
         },
         supporting_documents_from_completed_stages: [],
@@ -187,10 +233,10 @@ export async function GET(req: NextRequest) {
       pagination: { limit, offset, returned: data.length },
       meta: {
         endpoint: 'deal-instances',
+        organization_id: organizationId,
         authentication: 'not_required_phase_1',
         read_only: true,
-        filters: { deal_type: dealTypeParam || null, status: statusParam || null, deal_id: dealIdParam === null ? null : Number(dealIdParam) },
-        note: 'Fields not represented by the currently implemented database schema are returned as null or empty arrays.'
+        filters: { deal_type: dealTypeParam || null, status: statusParam || null, deal_id: dealIdParam === null ? null : Number(dealIdParam) }
       }
     });
   } catch (error) {

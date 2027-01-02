@@ -28,6 +28,15 @@ export async function GET(req: NextRequest) {
   const organizationId = 1;
 
   const params = req.nextUrl.searchParams;
+  const dealTypeParam = String(params.get('deal_type') || '').trim().toUpperCase();
+  const statusParam = String(params.get('status') || '').trim().toUpperCase();
+  if (dealTypeParam && !['SALE', 'RENTAL'].includes(dealTypeParam)) {
+    return reply({ success: false, error: 'deal_type must be SALE or RENTAL' }, 400);
+  }
+  if (statusParam && !['OPEN', 'COMPLETED', 'LOST', 'CANCELLED'].includes(statusParam)) {
+    return reply({ success: false, error: 'status must be OPEN, COMPLETED, LOST or CANCELLED' }, 400);
+  }
+
   const dealIdParam = params.get('deal_id');
   const limitParam = params.get('limit');
   const offsetParam = params.get('offset');
@@ -46,10 +55,19 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const dealFilter = dealIdParam === null ? '' : ' AND d.id = ?';
-    const values = dealIdParam === null
-      ? [organizationId, limit, offset]
-      : [organizationId, Number(dealIdParam), limit, offset];
+    const filters = [
+      ...(dealTypeParam ? [' AND d.deal_type = ?'] : []),
+      ...(statusParam ? [' AND d.deal_status = ?'] : []),
+      ...(dealIdParam !== null ? [' AND d.id = ?'] : [])
+    ].join('');
+    const values = [
+      organizationId,
+      ...(dealTypeParam ? [dealTypeParam] : []),
+      ...(statusParam ? [statusParam] : []),
+      ...(dealIdParam !== null ? [Number(dealIdParam)] : []),
+      limit,
+      offset
+    ];
 
     const [deals] = await pool.execute<RowDataPacket[]>(
       `SELECT
@@ -75,7 +93,7 @@ export async function GET(req: NextRequest) {
         AND rental_stage.id = d.current_stage_id
        WHERE d.organization_id = ?
          AND d.deleted_at IS NULL
-         ${dealFilter}
+         ${filters}
        ORDER BY d.id DESC
        LIMIT ? OFFSET ?`,
       values
@@ -171,6 +189,7 @@ export async function GET(req: NextRequest) {
         endpoint: 'deal-instances',
         authentication: 'not_required_phase_1',
         read_only: true,
+        filters: { deal_type: dealTypeParam || null, status: statusParam || null, deal_id: dealIdParam === null ? null : Number(dealIdParam) },
         note: 'Fields not represented by the currently implemented database schema are returned as null or empty arrays.'
       }
     });

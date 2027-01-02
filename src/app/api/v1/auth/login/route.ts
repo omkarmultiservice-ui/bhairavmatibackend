@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     try {
       const isArgon2id = user.password_hash.split(String.fromCharCode(36))[1] === 'argon2id';
       if (isArgon2id) {
-        valid = await argon2.verify(user.password_hash, password, { type: argon2.argon2id });
+        valid = await argon2.verify(user.password_hash, password);
       }
     } catch {
       valid = false;

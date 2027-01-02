@@ -35,7 +35,9 @@ export async function POST(req: NextRequest) {
 
     let valid = false;
     try {
-      valid = user.password_hash.startsWith('$argon2id
+      const hashParts = user.password_hash.split(String.fromCharCode(36));
+      valid = hashParts[1] === 'argon2id' &&
+        await argon2.verify(user.password_hash, password, { type: argon2.argon2id });
     } catch {
       valid = false;
     }

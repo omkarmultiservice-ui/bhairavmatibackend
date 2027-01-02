@@ -25,11 +25,8 @@ function daysBetween(start: unknown, end: unknown): number | null {
  * Set PUBLIC_DEAL_INSTANCES_ORGANIZATION_ID to the organisation allowed for public access.
  */
 export async function GET(req: NextRequest) {
-  const configuredOrg = process.env.PUBLIC_DEAL_INSTANCES_ORGANIZATION_ID;
-  const organizationId = Number(configuredOrg);
-  if (!configuredOrg || !Number.isSafeInteger(organizationId) || organizationId < 1) {
-    return reply({ success: false, error: 'Public deal instances endpoint is not configured' }, 503);
-  }
+  // Temporary development mode: public endpoint defaults to organisation 1.
+  const organizationId = 1;
 
   const params = req.nextUrl.searchParams;
   const dealIdParam = params.get('deal_id');

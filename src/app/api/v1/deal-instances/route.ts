@@ -234,7 +234,7 @@ export async function GET(req: NextRequest) {
     return reply({
       success: true,
       data,
-      workforce: { admin, ai_agents_reporting_to_admin: adminWorkforce },
+      workforce: { admin, ai_agents: aiAgents, ai_agents_reporting_to_admin: adminWorkforce },
       pagination: { limit, offset, returned: data.length },
       meta: {
         endpoint: 'deal-instances',

@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const raw = req.nextUrl.searchParams.get('deal_id') || '';
-  if (!/^\\d+$/.test(raw) || Number(raw) < 1) {
+  if (!/^\d+$/.test(raw) || Number(raw) < 1) {
     return reply({ success: false, error: 'A positive deal_id is required' }, 400);
   }
   const dealId = Number(raw);

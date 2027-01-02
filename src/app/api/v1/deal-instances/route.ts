@@ -72,7 +72,7 @@ export async function GET(req: NextRequest) {
   if (!Number.isSafeInteger(offset) || offset < 0) {
     return reply({ success: false, error: 'offset must be a non-negative integer' }, 400);
   }
-  if (dealIdRaw !== null && (!/^\\d+$/.test(dealIdRaw) || Number(dealIdRaw) < 1)) {
+  if (dealIdRaw !== null && (!/^\d+$/.test(dealIdRaw) || Number(dealIdRaw) < 1)) {
     return reply({ success: false, error: 'deal_id must be a positive integer' }, 400);
   }
 

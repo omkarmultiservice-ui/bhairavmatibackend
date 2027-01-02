@@ -89,12 +89,27 @@ export async function GET(req: NextRequest) {
       ...(dealIdRaw !== null ? [Number(dealIdRaw)] : [])
     ];
 
+    // Detect the optional operation_name column so older databases do not fail
+    // the entire read endpoint while the schema is being rolled out.
+    const [operationNameColumns] = await pool.execute<RowDataPacket[]>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 're_deals'
+         AND COLUMN_NAME = 'operation_name'
+       LIMIT 1`
+    );
+    const operationNameSelect = operationNameColumns.length
+      ? 'd.operation_name AS operation_name,'
+      : 'NULL AS operation_name,';
+
     // Join the human advisor directly through the deal's primary_agent_id.
     // This is the authoritative relationship; do not search by a guessed name.
     const [deals] = await pool.execute<RowDataPacket[]>(
       `SELECT
          d.id AS deal_id, d.organization_id, d.deal_code, d.deal_type,
          d.deal_status, d.property_id, d.primary_agent_id,
+         ${operationNameSelect}
          d.assigned_employee_id, d.current_stage_id, d.opened_at,
          p.property_title AS property_name,
          s.stage_code AS current_stage_code,
@@ -231,6 +246,7 @@ export async function GET(req: NextRequest) {
       return {
         deal_id: id,
         deal_code: deal.deal_code ?? null,
+        operation_name: deal.operation_name ?? null,
         deal_type: deal.deal_type ?? null,
         deal_status: deal.deal_status ?? null,
         organization_id: Number(deal.organization_id),

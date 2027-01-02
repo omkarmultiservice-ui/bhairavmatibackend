@@ -35,7 +35,30 @@ export async function POST(req: NextRequest) {
 
     let valid = false;
     try {
-      valid = await argon2.verify(user.password_hash, password, { type: argon2.argon2id });
+      valid = user.password_hash.startsWith('$argon2id
+    } catch {
+      valid = false;
+    }
+    if (!valid) return NextResponse.json({ error: 'Invalid credentials or inactive account.' }, { status: 401 });
+
+    const token = await createSession({
+      id: user.id,
+      role: user.role,
+      mustChangePassword: Boolean(user.must_change_password),
+    });
+    const response = NextResponse.json({
+      ok: true,
+      user: { id: user.id, role: user.role, mustChangePassword: Boolean(user.must_change_password) },
+    }, { headers: { 'Cache-Control': 'no-store' } });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions);
+    return response;
+  } catch (error) {
+    console.error('Login failed:', error instanceof Error ? error.message : 'unknown error');
+    return NextResponse.json({ error: 'Login service unavailable.' }, { status: 503 });
+  }
+}
+) &&
+        await argon2.verify(user.password_hash, password, { type: argon2.argon2id });
     } catch {
       valid = false;
     }

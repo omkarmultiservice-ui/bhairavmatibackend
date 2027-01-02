@@ -1,165 +1,176 @@
 import { NextRequest } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import { pool } from '@/lib/db';
-import { fail, guard, org, reply } from '@/lib/api';
+import { fail, reply } from '@/lib/api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const safeTable = (name: string) => name.replace(/`/g, '``');
-const daysBetween = (from: unknown, to: unknown) => {
-  if (!from || !to) return null;
-  const a = new Date(String(from)).getTime();
-  const b = new Date(String(to)).getTime();
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-  return Math.max(0, Math.floor((b - a) / 86400000));
-};
+function toIso(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 
-/** Read-only deal-instance reporting endpoint. All records are organisation-scoped. */
+function daysBetween(start: unknown, end: unknown): number | null {
+  const startIso = toIso(start);
+  const endIso = toIso(end);
+  if (!startIso || !endIso) return null;
+  return Math.max(0, Math.floor((Date.parse(endIso) - Date.parse(startIso)) / 86400000));
+}
+
+/**
+ * Phase 1 public, read-only endpoint.
+ * The organisation is selected only by server configuration, never by request headers.
+ * Set PUBLIC_DEAL_INSTANCES_ORGANIZATION_ID to the organisation allowed for public access.
+ */
 export async function GET(req: NextRequest) {
-  const denied = guard(req);
-  if (denied) return denied;
-  const organizationId = org(req);
-  if (!organizationId) return reply({ error: 'x-organization-id required' }, 400);
+  const configuredOrg = process.env.PUBLIC_DEAL_INSTANCES_ORGANIZATION_ID;
+  const organizationId = Number(configuredOrg);
+  if (!configuredOrg || !Number.isSafeInteger(organizationId) || organizationId < 1) {
+    return reply({ success: false, error: 'Public deal instances endpoint is not configured' }, 503);
+  }
 
   const params = req.nextUrl.searchParams;
-  const dealId = params.get('deal_id');
-  const rawLimit = Number(params.get('limit') || 100);
-  const rawOffset = Number(params.get('offset') || 0);
-  if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > 200 ||
-      !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
-    return reply({ error: 'limit must be 1..200 and offset must be a non-negative integer' }, 400);
+  const dealIdParam = params.get('deal_id');
+  const limitParam = params.get('limit');
+  const offsetParam = params.get('offset');
+  const limit = limitParam === null ? 100 : Number(limitParam);
+  const offset = offsetParam === null ? 0 : Number(offsetParam);
+
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+    return reply({ success: false, error: 'limit must be an integer between 1 and 200' }, 400);
   }
-  if (dealId !== null && (!/^\d+$/.test(dealId) || Number(dealId) < 1)) {
-    return reply({ error: 'deal_id must be a positive integer' }, 400);
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return reply({ success: false, error: 'offset must be a non-negative integer' }, 400);
+  }
+  if (dealIdParam !== null &&
+      (!/^\\d+$/.test(dealIdParam) || !Number.isSafeInteger(Number(dealIdParam)) || Number(dealIdParam) < 1)) {
+    return reply({ success: false, error: 'deal_id must be a positive integer' }, 400);
   }
 
   try {
-    const [schemaRows] = await pool.execute<RowDataPacket[]>(
-      "SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 're\\_%'"
-    );
-    const schema = new Map<string, Set<string>>();
-    for (const row of schemaRows) {
-      const table = String(row.TABLE_NAME);
-      if (!schema.has(table)) schema.set(table, new Set());
-      schema.get(table)!.add(String(row.COLUMN_NAME));
-    }
+    const dealFilter = dealIdParam === null ? '' : ' AND d.id = ?';
+    const values = dealIdParam === null
+      ? [organizationId, limit, offset]
+      : [organizationId, Number(dealIdParam), limit, offset];
 
-    const instanceEntry = [...schema.entries()].find(([name, cols]) =>
-      name.toLowerCase().includes('deal') && name.toLowerCase().includes('instance') &&
-      cols.has('organization_id') && cols.has('deal_id') &&
-      (cols.has('deal_instance_code') || cols.has('instance_code'))
-    );
-    const milestoneEntry = [...schema.entries()].find(([name, cols]) =>
-      name.toLowerCase().includes('milestone') &&
-      cols.has('organization_id') && cols.has('deal_id')
-    );
-
-    const where = dealId ? ' AND d.id=?' : '';
-    const queryValues = dealId ? [organizationId, Number(dealId), rawLimit, rawOffset] : [organizationId, rawLimit, rawOffset];
     const [deals] = await pool.execute<RowDataPacket[]>(
-      `SELECT d.id AS deal_id, d.deal_code, d.organization_id, d.property_id,
-              d.primary_agent_id AS agent_id, d.current_stage_id, d.deal_type,
-              d.deal_status, d.opened_at, p.property_title AS property_name,
-              cs.stage_name AS current_stage_name
+      `SELECT
+         d.id AS deal_id,
+         d.deal_code,
+         d.property_id,
+         d.primary_agent_id AS agent_id,
+         d.current_stage_id,
+         d.opened_at,
+         p.property_title AS property_name,
+         current_stage.stage_name AS current_stage_name
        FROM re_deals d
-       LEFT JOIN re_properties p ON p.id=d.property_id AND p.organization_id=d.organization_id
-       LEFT JOIN re_deal_stages cs ON cs.id=d.current_stage_id AND cs.deal_type=d.deal_type
-       WHERE d.organization_id=? AND d.deleted_at IS NULL${where}
-       ORDER BY d.id DESC LIMIT ? OFFSET ?`,
-      queryValues
+       LEFT JOIN re_properties p
+         ON p.id = d.property_id
+        AND p.organization_id = d.organization_id
+        AND p.deleted_at IS NULL
+       LEFT JOIN re_deal_stages current_stage
+         ON current_stage.id = d.current_stage_id
+        AND current_stage.deal_type = d.deal_type
+       WHERE d.organization_id = ?
+         AND d.deleted_at IS NULL
+         ${dealFilter}
+       ORDER BY d.id DESC
+       LIMIT ? OFFSET ?`,
+      values
     );
 
-    const results = [];
-    for (const deal of deals) {
-      const did = Number(deal.deal_id);
-      let instanceCode: unknown = null;
-      if (instanceEntry) {
-        const table = safeTable(instanceEntry[0]);
-        const codeColumn = instanceEntry[1].has('deal_instance_code') ? 'deal_instance_code' : 'instance_code';
-        const [instances] = await pool.execute<RowDataPacket[]>(
-          `SELECT ${codeColumn} AS deal_instance_code FROM ${'`'}${table}${'`'} WHERE organization_id=? AND deal_id=? ORDER BY id DESC LIMIT 1`,
-          [organizationId, did]
-        );
-        instanceCode = instances[0]?.deal_instance_code ?? null;
-      }
+    const dealIds = deals.map((deal) => Number(deal.deal_id));
+    const historyByDeal = new Map<number, RowDataPacket[]>();
 
-      const [history] = await pool.execute<RowDataPacket[]>(
-        `SELECT h.id, h.from_stage_id, h.to_stage_id, h.changed_at,
-                fs.stage_name AS from_stage_name, ts.stage_name AS stage_name
+    if (dealIds.length > 0) {
+      const placeholders = dealIds.map(() => '?').join(', ');
+      const [historyRows] = await pool.execute<RowDataPacket[]>(
+        `SELECT h.id, h.deal_id, h.to_stage_id, h.changed_at,
+                stage.stage_name
          FROM re_deal_stage_history h
-         INNER JOIN re_deals d ON d.id=h.deal_id AND d.organization_id=?
-         LEFT JOIN re_deal_stages fs ON fs.id=h.from_stage_id
-         LEFT JOIN re_deal_stages ts ON ts.id=h.to_stage_id
-         WHERE h.deal_id=? ORDER BY h.changed_at ASC, h.id ASC`,
-        [organizationId, did]
+         INNER JOIN re_deals d
+           ON d.id = h.deal_id
+          AND d.organization_id = ?
+          AND d.deleted_at IS NULL
+         LEFT JOIN re_deal_stages stage
+           ON stage.id = h.to_stage_id
+         WHERE h.deal_id IN (${placeholders})
+         ORDER BY h.deal_id ASC, h.changed_at ASC, h.id ASC`,
+        [organizationId, ...dealIds]
       );
 
-      const pastStages = history.map((entry, index) => {
-        const next = history[index + 1];
-        const completionDate = next?.changed_at ?? null;
-        return {
-          stage_name: entry.stage_name,
-          started_at: entry.changed_at,
-          completion_date: completionDate,
-          days_worked_on_stage: completionDate ? daysBetween(entry.changed_at, completionDate) : null,
-          status: completionDate ? 'COMPLETED' : 'CURRENT',
-        };
-      }).filter((entry, index) => index < history.length - 1);
+      for (const row of historyRows) {
+        const id = Number(row.deal_id);
+        const rows = historyByDeal.get(id) || [];
+        rows.push(row);
+        historyByDeal.set(id, rows);
+      }
+    }
 
-      const currentHistory = [...history].reverse().find(entry => Number(entry.to_stage_id) === Number(deal.current_stage_id));
-      const currentStageDays = currentHistory ? daysBetween(currentHistory.changed_at, new Date().toISOString()) : null;
-
-      let milestones: RowDataPacket[] = [];
-      if (milestoneEntry) {
-        const table = safeTable(milestoneEntry[0]);
-        const [rows] = await pool.execute<RowDataPacket[]>(
-          `SELECT * FROM ${'`'}${table}${'`'} WHERE organization_id=? AND deal_id=? ORDER BY id`,
-          [organizationId, did]
-        );
-        milestones = rows;
+    const data = deals.map((deal) => {
+      const dealId = Number(deal.deal_id);
+      const history = historyByDeal.get(dealId) || [];
+      let currentIndex = -1;
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        if (Number(history[i].to_stage_id) === Number(deal.current_stage_id)) {
+          currentIndex = i;
+          break;
+        }
       }
 
-      results.push({
-        deal_code: deal.deal_code,
-        deal_instance_code: instanceCode,
+      const pastHistory = currentIndex >= 0
+        ? history.slice(0, currentIndex)
+        : history.slice(0, Math.max(0, history.length - 1));
+
+      const pastStages = pastHistory.map((entry) => {
+        const index = history.indexOf(entry);
+        const nextEntry = history[index + 1];
+        return {
+          stage_name: entry.stage_name ?? null,
+          started_at: toIso(entry.changed_at),
+          completion_date: toIso(nextEntry?.changed_at),
+          days_worked_on_stage: nextEntry ? daysBetween(entry.changed_at, nextEntry.changed_at) : null
+        };
+      });
+
+      const currentEntry = currentIndex >= 0 ? history[currentIndex] : null;
+      const currentStartedAt = currentEntry?.changed_at ?? deal.opened_at;
+
+      return {
+        deal_code: deal.deal_code ?? null,
+        deal_instance_code: null,
         agent_id: deal.agent_id === null ? null : Number(deal.agent_id),
         property_id: Number(deal.property_id),
-        property_name: deal.property_name,
+        property_name: deal.property_name ?? null,
         past_stages: pastStages,
         current_in_progress_stage: {
-          stage_name: deal.current_stage_name,
-          days_ongoing: currentStageDays,
-          started_at: currentHistory?.changed_at ?? null,
+          stage_name: deal.current_stage_name ?? null,
+          started_at: toIso(currentStartedAt),
+          days_ongoing: daysBetween(currentStartedAt, new Date())
         },
         supporting_documents_from_completed_stages: [],
-        milestones_achieved_till_now: milestones,
+        milestones_achieved_till_now: [],
         days_to_completion: null,
         chances_to_complete_success: null,
-        chances_of_lost: null,
-        data_availability: {
-          deal_instance_code: Boolean(instanceEntry),
-          stage_specific_supporting_documents: false,
-          milestones: Boolean(milestoneEntry),
-          completion_forecast: false,
-          success_and_lost_probabilities: false,
-        },
-      });
-    }
+        chances_of_lost: null
+      };
+    });
 
     return reply({
       success: true,
-      organization_id: organizationId,
-      generated_at: new Date().toISOString(),
-      pagination: { limit: rawLimit, offset: rawOffset, returned: results.length },
-      data: results,
+      data,
+      pagination: { limit, offset, returned: data.length },
       meta: {
         endpoint: 'deal-instances',
+        authentication: 'not_required_phase_1',
         read_only: true,
-        note: 'Unavailable values are null or empty; this endpoint does not invent instance codes, stage-linked documents, forecasts, or probabilities.',
-      },
+        note: 'Fields not represented by the currently implemented database schema are returned as null or empty arrays.'
+      }
     });
   } catch (error) {
+    console.error('Public deal instances request failed:', error instanceof Error ? error.message : 'unknown');
     return fail(error);
   }
 }

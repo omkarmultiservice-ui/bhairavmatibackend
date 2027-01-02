@@ -181,6 +181,26 @@ export async function GET(req: NextRequest) {
       for (const agent of agents) agentsById.set(Number(agent.id), agent);
     }
 
+    // AI workflow agents are stored separately from human property agents.
+    // They are linked to a deal through re_ai_agents.assigned_deal_id.
+    const aiAgentsByDeal = new Map<number, RowDataPacket[]>();
+    if (dealIds.length > 0) {
+      const placeholders = dealIds.map(() => '?').join(', ');
+      const [aiAgents] = await pool.execute<RowDataPacket[]>(
+        `SELECT id, agent_code, agent_name, agent_level, agent_type, responsibility, assigned_deal_id, status
+         FROM re_ai_agents
+         WHERE assigned_deal_id IN (${placeholders})
+         ORDER BY id ASC`,
+        dealIds
+      );
+      for (const agent of aiAgents) {
+        const id = Number(agent.assigned_deal_id);
+        const rows = aiAgentsByDeal.get(id) || [];
+        rows.push(agent);
+        aiAgentsByDeal.set(id, rows);
+      }
+    }
+
     const data = deals.map((deal) => {
       const dealId = Number(deal.deal_id);
       const history = historyByDeal.get(dealId) || [];
@@ -210,6 +230,9 @@ export async function GET(req: NextRequest) {
           working_days_spent: entry.working_days_spent === null ? null : Number(entry.working_days_spent),
           responsible_agent_id: entry.responsible_agent_id === null ? null : Number(entry.responsible_agent_id),
           responsible_agent: entry.responsible_agent_id === null ? null : agentsById.get(Number(entry.responsible_agent_id)) ?? null,
+          ai_agent: findStageAiAgent(entry.stage_name),
+          assigned_employee_id: assignedEmployeeId,
+          assigned_employee: assignedEmployee,
           changed_by: entry.changed_by ?? null,
           change_reason: entry.change_reason ?? null
         };
@@ -221,6 +244,23 @@ export async function GET(req: NextRequest) {
       const primaryAgent = primaryAgentId === null ? null : agentsById.get(primaryAgentId) ?? null;
       const assignedEmployeeId = deal.assigned_employee_id === null ? null : Number(deal.assigned_employee_id);
       const assignedEmployee = assignedEmployeeId === null ? null : employeesById.get(assignedEmployeeId) ?? null;
+      const dealAiAgents = aiAgentsByDeal.get(dealId) || [];
+      const findStageAiAgent = (stageName: unknown) => {
+        const stage = String(stageName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!stage) return null;
+        const aliases: Record<string, string[]> = {
+          qualification: ['qualification', 'qualify'],
+          sitevisit: ['sitevisit', 'propertyvisit', 'visit'],
+          propertyvisit: ['sitevisit', 'propertyvisit', 'visit'],
+          negotiation: ['negotiation', 'negotiate']
+        };
+        const keys = aliases[stage] || [stage];
+        return dealAiAgents.find((agent) => {
+          const searchable = [agent.agent_name, agent.agent_type, agent.agent_level, agent.responsibility]
+            .map((value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, ''));
+          return keys.some((key) => searchable.some((value) => value.includes(key)));
+        }) || null;
+      };
 
       return {
         deal_id: dealId,
@@ -235,6 +275,7 @@ export async function GET(req: NextRequest) {
         agent: primaryAgent,
         assigned_employee_id: assignedEmployeeId,
         assigned_employee: assignedEmployee,
+        ai_agents: dealAiAgents,
         property_id: deal.property_id === null ? null : Number(deal.property_id),
         property_name: deal.property_name ?? null,
         past_stages: pastStages,
@@ -248,6 +289,9 @@ export async function GET(req: NextRequest) {
           working_days_spent: currentEntry?.working_days_spent === null || currentEntry?.working_days_spent === undefined ? null : Number(currentEntry.working_days_spent),
           responsible_agent_id: currentEntry?.responsible_agent_id === null || currentEntry?.responsible_agent_id === undefined ? null : Number(currentEntry.responsible_agent_id),
           responsible_agent: currentEntry?.responsible_agent_id === null || currentEntry?.responsible_agent_id === undefined ? null : agentsById.get(Number(currentEntry.responsible_agent_id)) ?? null,
+          ai_agent: findStageAiAgent(deal.current_stage_name),
+          assigned_employee_id: assignedEmployeeId,
+          assigned_employee: assignedEmployee,
           days_ongoing: daysBetween(currentStartedAt, new Date())
         },
         supporting_documents_from_completed_stages: [],

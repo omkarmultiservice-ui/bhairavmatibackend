@@ -21,8 +21,7 @@ function daysBetween(start: unknown, end: unknown): number | null {
 
 /**
  * Phase 1 public, read-only endpoint.
- * The organisation is selected only by server configuration, never by request headers.
- * Set PUBLIC_DEAL_INSTANCES_ORGANIZATION_ID to the organisation allowed for public access.
+ * Temporary development mode: public data is restricted to organisation 1.
  */
 export async function GET(req: NextRequest) {
   // Temporary development mode: public endpoint defaults to organisation 1.

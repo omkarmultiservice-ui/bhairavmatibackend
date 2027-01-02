@@ -42,7 +42,8 @@ export async function middleware(req: NextRequest) {
 
   if (path === '/') {
     const url = req.nextUrl.clone();
-    url.pathname = valid ? '/login' : '/login';
+    if (valid) return NextResponse.next();
+    url.pathname = '/login';
     return NextResponse.redirect(url);
   }
   return NextResponse.next();

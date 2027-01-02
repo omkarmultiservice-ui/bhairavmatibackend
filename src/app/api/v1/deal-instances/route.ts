@@ -36,11 +36,8 @@ function findStageAiAgent(stageName: unknown, agents: RowDataPacket[]) {
   const candidates = aliases[key] || (key ? [key] : []);
   return agents.find((agent) => {
     const fields = [
-      agent.agent_name,
-      agent.agent_code,
-      agent.agent_type,
-      agent.agent_level,
-      agent.responsibility
+      agent.agent_name, agent.agent_code, agent.agent_type,
+      agent.agent_level, agent.responsibility
     ].map(stageKey);
     return candidates.some((candidate) =>
       fields.some((field) => field.includes(candidate))
@@ -48,13 +45,15 @@ function findStageAiAgent(stageName: unknown, agents: RowDataPacket[]) {
   }) || null;
 }
 
-/**
- * Read-only deal workflow analytics.
- * The stage-history query intentionally uses only columns defined by
- * 20270101_sale_rental_deal_workflow.sql.
- */
 export async function GET(req: NextRequest) {
-  const denied = guard(req);\n  if (denied) return denied;\n  const organizationId = org(req);\n  if (!organizationId) return reply({ success: false, error: 'x-organization-id required' }, 400);\n\n  const params = req.nextUrl.searchParams;
+  const denied = guard(req);
+  if (denied) return denied;
+  const organizationId = org(req);
+  if (!organizationId) {
+    return reply({ success: false, error: 'x-organization-id header required' }, 400);
+  }
+
+  const params = req.nextUrl.searchParams;
   const dealType = String(params.get('deal_type') || '').trim().toUpperCase();
   const status = String(params.get('status') || '').trim().toUpperCase();
   const dealIdRaw = params.get('deal_id');
@@ -73,12 +72,9 @@ export async function GET(req: NextRequest) {
   if (!Number.isSafeInteger(offset) || offset < 0) {
     return reply({ success: false, error: 'offset must be a non-negative integer' }, 400);
   }
-  if (dealIdRaw !== null && (!/^\d+$/.test(dealIdRaw) || Number(dealIdRaw) < 1)) {
+  if (dealIdRaw !== null && (!/^\\d+$/.test(dealIdRaw) || Number(dealIdRaw) < 1)) {
     return reply({ success: false, error: 'deal_id must be a positive integer' }, 400);
   }
-
-  // Existing BhairavMati seed/workflow records belong to organization 1.
-  const organizationId = 1;
 
   try {
     const filters = [
@@ -93,21 +89,21 @@ export async function GET(req: NextRequest) {
       ...(dealIdRaw !== null ? [Number(dealIdRaw)] : [])
     ];
 
+    // Join the human advisor directly through the deal's primary_agent_id.
+    // This is the authoritative relationship; do not search by a guessed name.
     const [deals] = await pool.execute<RowDataPacket[]>(
       `SELECT
-         d.id AS deal_id,
-         d.organization_id,
-         d.deal_code,
-         d.deal_type,
-         d.deal_status,
-         d.property_id,
-         d.primary_agent_id,
-         d.assigned_employee_id,
-         d.current_stage_id,
-         d.opened_at,
+         d.id AS deal_id, d.organization_id, d.deal_code, d.deal_type,
+         d.deal_status, d.property_id, d.primary_agent_id,
+         d.assigned_employee_id, d.current_stage_id, d.opened_at,
          p.property_title AS property_name,
          s.stage_code AS current_stage_code,
-         s.stage_name AS current_stage_name
+         s.stage_name AS current_stage_name,
+         a.id AS advisor_id, a.agent_code AS advisor_code,
+         a.full_name AS advisor_name, a.agency_name AS advisor_agency,
+         a.agent_type AS advisor_type, a.specialization AS advisor_specialization,
+         a.agent_status AS advisor_status,
+         a.verification_status AS advisor_verification_status
        FROM re_deals d
        LEFT JOIN re_properties p
          ON p.id = d.property_id
@@ -116,6 +112,10 @@ export async function GET(req: NextRequest) {
        LEFT JOIN re_deal_stages s
          ON s.id = d.current_stage_id
         AND s.deal_type = d.deal_type
+       LEFT JOIN re_agents a
+         ON a.id = d.primary_agent_id
+        AND a.organization_id = d.organization_id
+        AND a.deleted_at IS NULL
        WHERE d.organization_id = ?
          AND d.deleted_at IS NULL
          ${filters}
@@ -124,22 +124,6 @@ export async function GET(req: NextRequest) {
       values
     );
 
-    const [adminRows] = await pool.execute<RowDataPacket[]>(
-      `SELECT id, organization_id, agent_code, full_name, agency_name,
-              agent_type, specialization, agent_status, verification_status
-       FROM re_agents
-       WHERE organization_id = ?
-         AND deleted_at IS NULL
-         AND full_name LIKE ?
-       ORDER BY id ASC
-       LIMIT 1`,
-      [organizationId, '%Ravindra%']
-    );
-    const admin = adminRows[0]
-      ? { ...adminRows[0], display_role: 'Admin' }
-      : null;
-
-    // These fields are also used by the existing /api/v1/ai-agents endpoint.
     const [aiAgents] = await pool.execute<RowDataPacket[]>(
       `SELECT id, agent_code, agent_name, agent_level, reports_to_role,
               agent_type, responsibility, assigned_deal_id, status
@@ -172,35 +156,9 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const humanAgentIds = [...new Set(
-      deals.map((row) => Number(row.primary_agent_id))
-        .filter((id) => Number.isSafeInteger(id) && id > 0)
-    )];
-    const humanAgentsById = new Map<number, RowDataPacket>();
-
-    if (humanAgentIds.length) {
-      const marks = humanAgentIds.map(() => '?').join(',');
-      const [humanAgents] = await pool.execute<RowDataPacket[]>(
-        `SELECT id, organization_id, agent_code, full_name, agency_name,
-                agent_type, specialization, agent_status, verification_status
-         FROM re_agents
-         WHERE organization_id = ?
-           AND deleted_at IS NULL
-           AND id IN (${marks})`,
-        [organizationId, ...humanAgentIds]
-      );
-      for (const agent of humanAgents) {
-        humanAgentsById.set(Number(agent.id), agent);
-      }
-    }
-
     const historyByDeal = new Map<number, RowDataPacket[]>();
-    const dealAgentLinksByDeal = new Map<number, RowDataPacket[]>();
-
     if (dealIds.length) {
       const marks = dealIds.map(() => '?').join(',');
-
-      // Only the six columns that actually exist in the workflow migration.
       const [history] = await pool.execute<RowDataPacket[]>(
         `SELECT h.id, h.deal_id, h.from_stage_id, h.to_stage_id,
                 h.changed_by, h.change_reason, h.changed_at,
@@ -208,38 +166,16 @@ export async function GET(req: NextRequest) {
          FROM re_deal_stage_history h
          INNER JOIN re_deals d ON d.id = h.deal_id
          LEFT JOIN re_deal_stages s
-           ON s.id = h.to_stage_id
-          AND s.deal_type = d.deal_type
+           ON s.id = h.to_stage_id AND s.deal_type = d.deal_type
          WHERE h.deal_id IN (${marks})
          ORDER BY h.deal_id ASC, h.changed_at ASC, h.id ASC`,
         dealIds
       );
-
       for (const row of history) {
         const id = Number(row.deal_id);
         const rows = historyByDeal.get(id) || [];
         rows.push(row);
         historyByDeal.set(id, rows);
-      }
-
-      // re_deal_agents links human agents; AI assignment is stored on re_ai_agents.
-      const [links] = await pool.execute<RowDataPacket[]>(
-        `SELECT da.id, da.deal_id, da.agent_id, da.role, da.assigned_at,
-                a.agent_code, a.full_name, a.agency_name, a.agent_type
-         FROM re_deal_agents da
-         LEFT JOIN re_agents a
-           ON a.id = da.agent_id
-          AND a.organization_id = ?
-         WHERE da.deal_id IN (${marks})
-         ORDER BY da.deal_id ASC, da.id ASC`,
-        [organizationId, ...dealIds]
-      );
-
-      for (const row of links) {
-        const id = Number(row.deal_id);
-        const rows = dealAgentLinksByDeal.get(id) || [];
-        rows.push(row);
-        dealAgentLinksByDeal.set(id, rows);
       }
     }
 
@@ -247,7 +183,6 @@ export async function GET(req: NextRequest) {
       const id = Number(deal.deal_id);
       const history = historyByDeal.get(id) || [];
       let currentIndex = -1;
-
       for (let i = history.length - 1; i >= 0; i--) {
         if (Number(history[i].to_stage_id) === Number(deal.current_stage_id)) {
           currentIndex = i;
@@ -257,11 +192,8 @@ export async function GET(req: NextRequest) {
 
       const current = currentIndex >= 0 ? history[currentIndex] : null;
       const currentStarted = current?.changed_at ?? deal.opened_at ?? null;
-      const pastRows = currentIndex >= 0
-        ? history.slice(0, currentIndex)
-        : history;
-
-      const pastStages = pastRows.map((entry, index) => {
+      const pastRows = currentIndex >= 0 ? history.slice(0, currentIndex) : history;
+      const pastStages = pastRows.map((entry) => {
         const next = history[history.indexOf(entry) + 1] || null;
         return {
           history_id: Number(entry.id),
@@ -279,13 +211,19 @@ export async function GET(req: NextRequest) {
 
       const employeeId = deal.assigned_employee_id == null
         ? null : Number(deal.assigned_employee_id);
-      const primaryAgentId = deal.primary_agent_id == null
-        ? null : Number(deal.primary_agent_id);
       const employee = employeeId === null
         ? null : employeesById.get(employeeId) || null;
-      const primaryAgent = primaryAgentId === null
-        ? null : humanAgentsById.get(primaryAgentId) || null;
-      const linkedAgents = dealAgentLinksByDeal.get(id) || [];
+      const advisor = deal.advisor_id == null ? null : {
+        id: Number(deal.advisor_id),
+        agent_code: deal.advisor_code,
+        full_name: deal.advisor_name,
+        agency_name: deal.advisor_agency,
+        agent_type: deal.advisor_type,
+        specialization: deal.advisor_specialization,
+        agent_status: deal.advisor_status,
+        verification_status: deal.advisor_verification_status,
+        display_role: 'Admin'
+      };
       const assignedAiAgents = aiAgents.filter((agent) =>
         Number(agent.assigned_deal_id) === id
       );
@@ -295,12 +233,10 @@ export async function GET(req: NextRequest) {
         deal_code: deal.deal_code ?? null,
         deal_type: deal.deal_type ?? null,
         deal_status: deal.deal_status ?? null,
-        deal_instance_name: deal.deal_code ?? ('Deal ' + id),
-        deal_instance_code: deal.deal_code ?? null,
         organization_id: Number(deal.organization_id),
-        primary_agent_id: primaryAgentId,
-        primary_agent: primaryAgent,
-        deal_agent_assignments: linkedAgents,
+        primary_agent_id: deal.primary_agent_id == null ? null : Number(deal.primary_agent_id),
+        primary_agent: advisor,
+        human_advisor: advisor,
         assigned_employee_id: employeeId,
         assigned_employee: employee,
         property_id: deal.property_id == null ? null : Number(deal.property_id),
@@ -317,7 +253,8 @@ export async function GET(req: NextRequest) {
           ai_agent: findStageAiAgent(deal.current_stage_name, adminWorkforce.length ? adminWorkforce : aiAgents),
           days_ongoing: daysBetween(currentStarted, new Date())
         },
-        ai_agents_assigned_to_deal: assignedAiAgents,\n        ai_agents_under_admin: adminWorkforce,
+        ai_agents_assigned_to_deal: assignedAiAgents,
+        ai_agents_under_admin: adminWorkforce,
         milestones_achieved_till_now: [],
         supporting_documents_from_completed_stages: []
       };
@@ -327,7 +264,6 @@ export async function GET(req: NextRequest) {
       success: true,
       data,
       workforce: {
-        admin,
         ai_agents: aiAgents,
         ai_agents_reporting_to_admin: adminWorkforce
       },

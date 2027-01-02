@@ -99,20 +99,6 @@ export async function GET(req: NextRequest) {
     );
 
     const dealIds = deals.map((deal) => Number(deal.deal_id));
-    const agentIds = [...new Set(deals
-      .map((deal) => Number(deal.primary_agent_id))
-      .filter((id) => Number.isSafeInteger(id) && id > 0))];
-
-    const agentsById = new Map<number, RowDataPacket>();
-    if (agentIds.length > 0) {
-      const placeholders = agentIds.map(() => '?').join(', ');
-      const [agents] = await pool.execute<RowDataPacket[]>(
-        `SELECT * FROM re_agents WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
-        agentIds
-      );
-      for (const agent of agents) agentsById.set(Number(agent.id), agent);
-    }
-
     const historyByDeal = new Map<number, RowDataPacket[]>();
     if (dealIds.length > 0) {
       const placeholders = dealIds.map(() => '?').join(', ');
@@ -156,6 +142,29 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // Resolve both the deal's primary agent and each stage's responsible agent.
+    const allAgentIds = new Set<number>();
+    for (const deal of deals) {
+      const id = Number(deal.primary_agent_id);
+      if (Number.isSafeInteger(id) && id > 0) allAgentIds.add(id);
+    }
+    for (const rows of historyByDeal.values()) {
+      for (const row of rows) {
+        const id = Number(row.responsible_agent_id);
+        if (Number.isSafeInteger(id) && id > 0) allAgentIds.add(id);
+      }
+    }
+    const agentsById = new Map<number, RowDataPacket>();
+    if (allAgentIds.size > 0) {
+      const ids = [...allAgentIds];
+      const placeholders = ids.map(() => '?').join(', ');
+      const [agents] = await pool.execute<RowDataPacket[]>(
+        `SELECT * FROM re_agents WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+        ids
+      );
+      for (const agent of agents) agentsById.set(Number(agent.id), agent);
+    }
+
     const data = deals.map((deal) => {
       const dealId = Number(deal.deal_id);
       const history = historyByDeal.get(dealId) || [];
@@ -184,6 +193,7 @@ export async function GET(req: NextRequest) {
           calendar_days_spent: entry.calendar_days_spent === null ? daysBetween(entry.stage_entered_at ?? entry.changed_at, entry.stage_exited_at ?? nextEntry?.changed_at) : Number(entry.calendar_days_spent),
           working_days_spent: entry.working_days_spent === null ? null : Number(entry.working_days_spent),
           responsible_agent_id: entry.responsible_agent_id === null ? null : Number(entry.responsible_agent_id),
+          responsible_agent: entry.responsible_agent_id === null ? null : agentsById.get(Number(entry.responsible_agent_id)) ?? null,
           changed_by: entry.changed_by ?? null,
           change_reason: entry.change_reason ?? null
         };
@@ -217,6 +227,7 @@ export async function GET(req: NextRequest) {
           calendar_days_spent: currentEntry?.calendar_days_spent === null || currentEntry?.calendar_days_spent === undefined ? null : Number(currentEntry.calendar_days_spent),
           working_days_spent: currentEntry?.working_days_spent === null || currentEntry?.working_days_spent === undefined ? null : Number(currentEntry.working_days_spent),
           responsible_agent_id: currentEntry?.responsible_agent_id === null || currentEntry?.responsible_agent_id === undefined ? null : Number(currentEntry.responsible_agent_id),
+          responsible_agent: currentEntry?.responsible_agent_id === null || currentEntry?.responsible_agent_id === undefined ? null : agentsById.get(Number(currentEntry.responsible_agent_id)) ?? null,
           days_ongoing: daysBetween(currentStartedAt, new Date())
         },
         supporting_documents_from_completed_stages: [],

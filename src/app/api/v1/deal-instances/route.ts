@@ -61,15 +61,18 @@ export async function GET(req: NextRequest) {
          d.current_stage_id,
          d.opened_at,
          p.property_title AS property_name,
-         current_stage.stage_name AS current_stage_name
+         COALESCE(sale_stage.stage_name, rental_stage.stage_name) AS current_stage_name
        FROM re_deals d
        LEFT JOIN re_properties p
          ON p.id = d.property_id
         AND p.organization_id = d.organization_id
         AND p.deleted_at IS NULL
-       LEFT JOIN re_deal_stages current_stage
-         ON current_stage.id = d.current_stage_id
-        AND current_stage.deal_type = d.deal_type
+       LEFT JOIN re_deal_stages sale_stage
+         ON d.deal_type = 'SALE'
+        AND sale_stage.id = d.current_stage_id
+       LEFT JOIN rental_deal_stages rental_stage
+         ON d.deal_type = 'RENTAL'
+        AND rental_stage.id = d.current_stage_id
        WHERE d.organization_id = ?
          AND d.deleted_at IS NULL
          ${dealFilter}
@@ -85,14 +88,18 @@ export async function GET(req: NextRequest) {
       const placeholders = dealIds.map(() => '?').join(', ');
       const [historyRows] = await pool.execute<RowDataPacket[]>(
         `SELECT h.id, h.deal_id, h.to_stage_id, h.changed_at,
-                stage.stage_name
+                COALESCE(sale_stage.stage_name, rental_stage.stage_name) AS stage_name
          FROM re_deal_stage_history h
          INNER JOIN re_deals d
            ON d.id = h.deal_id
           AND d.organization_id = ?
           AND d.deleted_at IS NULL
-         LEFT JOIN re_deal_stages stage
-           ON stage.id = h.to_stage_id
+         LEFT JOIN re_deal_stages sale_stage
+           ON d.deal_type = 'SALE'
+          AND sale_stage.id = h.to_stage_id
+         LEFT JOIN rental_deal_stages rental_stage
+           ON d.deal_type = 'RENTAL'
+          AND rental_stage.id = h.to_stage_id
          WHERE h.deal_id IN (${placeholders})
          ORDER BY h.deal_id ASC, h.changed_at ASC, h.id ASC`,
         [organizationId, ...dealIds]

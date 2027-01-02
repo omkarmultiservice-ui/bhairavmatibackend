@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import { pool } from '@/lib/db';
-import { reply } from '@/lib/api';
+import { guard, org, reply } from '@/lib/api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,7 +54,7 @@ function findStageAiAgent(stageName: unknown, agents: RowDataPacket[]) {
  * 20270101_sale_rental_deal_workflow.sql.
  */
 export async function GET(req: NextRequest) {
-  const params = req.nextUrl.searchParams;
+  const denied = guard(req);\n  if (denied) return denied;\n  const organizationId = org(req);\n  if (!organizationId) return reply({ success: false, error: 'x-organization-id required' }, 400);\n\n  const params = req.nextUrl.searchParams;
   const dealType = String(params.get('deal_type') || '').trim().toUpperCase();
   const status = String(params.get('status') || '').trim().toUpperCase();
   const dealIdRaw = params.get('deal_id');
@@ -256,7 +256,7 @@ export async function GET(req: NextRequest) {
       }
 
       const current = currentIndex >= 0 ? history[currentIndex] : null;
-      const currentStarted = current?.changed_at ?? null;
+      const currentStarted = current?.changed_at ?? deal.opened_at ?? null;
       const pastRows = currentIndex >= 0
         ? history.slice(0, currentIndex)
         : history;
@@ -314,10 +314,10 @@ export async function GET(req: NextRequest) {
           started_at: iso(currentStarted),
           calendar_days_spent: daysBetween(currentStarted, new Date()),
           responsible_agent_id: null,
-          ai_agent: findStageAiAgent(deal.current_stage_name, assignedAiAgents.length ? assignedAiAgents : aiAgents),
+          ai_agent: findStageAiAgent(deal.current_stage_name, adminWorkforce.length ? adminWorkforce : aiAgents),
           days_ongoing: daysBetween(currentStarted, new Date())
         },
-        ai_agents_assigned_to_deal: assignedAiAgents,
+        ai_agents_assigned_to_deal: assignedAiAgents,\n        ai_agents_under_admin: adminWorkforce,
         milestones_achieved_till_now: [],
         supporting_documents_from_completed_stages: []
       };

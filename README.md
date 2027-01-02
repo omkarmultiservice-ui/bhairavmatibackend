@@ -70,3 +70,31 @@ Run `database/migrations/20270101_sale_rental_deal_workflow.sql` in TiDB before 
 - The active-lock table has one row per organisation/resource; lock history records allocations and releases.
 
 The migration must be executed and the live schema diagnostic checked before end-to-end tests. The existing temporary Admin session and service-token proxy are not a substitute for production-grade per-user RBAC and actor attribution. Do not treat the current workflow as production-secure until those controls are implemented and tested.
+
+
+## Unified JSON data feed
+
+A read-only, authenticated organisation-scoped feed is available at:
+
+- `GET /api/v1/data?limit=200&offset=0`
+
+Headers:
+- `Authorization: Bearer <BACKEND_API_TOKEN>`
+- `x-organization-id: <numeric organisation id>`
+- `Accept: application/json`
+
+The response is JSON with `success`, `organization_id`, `generated_at`, `pagination`, `data`, `meta`, and `counts`. The `data` object contains `site_areas`, `agents`, `properties`, `stages`, `deals`, `deal_instances`, and `deal_stage_history`.
+
+The endpoint is read-only. It does not create, update, delete, truncate, or seed any database records. It discovers an existing `re_` deal-instance/prerequisite table from INFORMATION_SCHEMA only when it has both `organization_id` and `deal_id`; its name is returned in `meta.deal_instances_source_table`. If no matching table exists, `deal_instances` is an empty array and `deal_instances_available` is false. This avoids guessing a table name or altering the schema.
+
+All API handlers return JSON, including error responses. Existing route-specific endpoints remain available. List endpoints use bounded pagination where implemented. The unified feed is a convenience read endpoint; it is not a substitute for end-user RBAC at the trusted caller.
+
+Example:
+```bash
+curl -H "Authorization: Bearer $BACKEND_API_TOKEN" \
+     -H "x-organization-id: 1" \
+     -H "Accept: application/json" \
+     "https://<YOUR-BACKEND-DOMAIN>/api/v1/data?limit=200&offset=0"
+```
+
+Deployment verification still required: configure the environment variables in the hosting project, deploy the commit, run the authenticated health/schema diagnostics, verify the live database contains the expected tables, and test the feed against the intended organisation. A Git commit alone does not deploy the API or prove live database connectivity.
